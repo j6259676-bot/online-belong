@@ -8,12 +8,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
 <!--
-  通用時區換算頁。網址參數：
-    t     台灣時間開始，格式 2027-01-10T16:00（必填，沒給就用預設的 ONLINE BELONG 1/10）
-    d     活動長度（分鐘），預設 120
-    title 活動名稱，預設 ONLINE BELONG
-  例：time.html?t=2027-01-10T16:00&d=120&title=ONLINE%20BELONG
-  會自動偵測看的人所在時區，顯示他那裡的日期與時間；也可以點城市看別地。
+  通用時區換算頁（台灣時間 → 看的人所在地的時間），兩種用法同一頁：
+  1. 共用連結：time.html（不帶參數）→ 自己選日期和台灣時間
+  2. 活動專用：time.html?t=2027-01-10T16:00&d=120&title=ONLINE%20BELONG
+     t     台灣時間開始；多堂課用逗號隔開，會一次列出每一堂
+     d     每場長度（分鐘），預設 120
+     title 活動名稱
 -->
 <style>
   :root{
@@ -46,6 +46,19 @@
   .btn-primary{background:var(--yellow);color:var(--deep)}
   .btn-ghost{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4)}
   .btn:active{transform:scale(.97)}
+
+  .pick{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px;margin-top:14px}
+  .pick label{font-size:14px;color:#B8C4C9;min-width:0}
+  .pick input{display:block;width:100%;min-width:0;min-height:48px;margin-top:4px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,.4);
+       background:#fff;color:var(--deep);font:700 16px "Noto Sans TC",sans-serif;-webkit-appearance:none;appearance:none}
+  .pick input::-webkit-date-and-time-value{text-align:left}
+  .sessions{list-style:none;margin-top:20px;border-top:1px solid rgba(255,255,255,.14)}
+  .sessions li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.14);font-size:16px;font-weight:700}
+  .sessions li>span{white-space:nowrap}
+  .sessions small{display:block;font-size:13px;font-weight:400;color:#B8C4C9}
+  .sessions a{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:0 4px;color:var(--yellow);font-size:14px;font-weight:700}
+  [hidden]{display:none!important}
+  a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
 
   .cities{padding:28px 20px 40px}
   .cities h2{font-size:17px;font-weight:900}
@@ -80,6 +93,11 @@
       <p class="eyebrow en">THE HOPE ONLINE CAMPUS</p>
       <p class="title" id="title">ONLINE BELONG</p>
 
+      <div class="pick" id="pick" hidden>
+        <label>日期<input type="date" id="pickDate"></label>
+        <label>台灣時間<input type="time" id="pickTime"></label>
+      </div>
+
       <div class="local" aria-live="polite">
         <span class="where" id="where">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
@@ -91,6 +109,7 @@
         <span class="dayflag" id="dayflag" hidden></span>
       </div>
 
+      <ol class="sessions" id="sessions" hidden></ol>
       <p class="tw" id="tw"></p>
 
       <div class="actions">
@@ -100,8 +119,9 @@
         </a>
         <a class="btn btn-ghost" id="ics" download="event.ics">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
-          Apple／Outlook 行事曆
+          <span id="icsText">Apple／Outlook 行事曆</span>
         </a>
+        <button type="button" class="btn btn-primary" id="copy" hidden>複製這個時間的連結</button>
       </div>
     </div>
   </section>
@@ -109,7 +129,7 @@
   <section class="cities">
     <div class="inner">
       <h2>不在這裡？點你的城市</h2>
-      <p class="hint">時間會換成那個城市的當地時間，夏令時間也算好了。</p>
+      <p class="hint">時間會換成當地時間，夏令時間也算好了。</p>
       <div class="grid" id="grid"></div>
     </div>
   </section>
@@ -119,15 +139,30 @@
 <script>
 (function(){
   var q = new URLSearchParams(location.search);
-  var t = q.get('t') || '2027-01-10T16:00';
+  var tParam = (q.get('t') || '').trim();
+  var tool = !tParam;
   var mins = parseInt(q.get('d') || '120', 10);
+  if (!(mins > 0)) mins = 120;
   // 去掉換行與控制字元、限長，避免網址參數改寫 .ics 內容
-  var title = (q.get('title') || 'ONLINE BELONG').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || 'ONLINE BELONG';
+  var title = (q.get('title') || (tool ? '台灣時間換算' : 'The Hope 線上活動')).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || 'The Hope 線上活動';
   function icsEsc(s){ return s.replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,'); }
   // 台灣固定 UTC+8、沒有夏令時間
-  var start = new Date(t + ':00+08:00');
-  var end = new Date(start.getTime() + mins * 60000);
-  if (isNaN(start)) { document.getElementById('time').textContent = '時間格式不對'; return; }
+  function at(x){ return new Date(x + ':00+08:00'); }
+  function endOf(d){ return new Date(d.getTime() + mins * 60000); }
+  var sessions, start, end;
+  if (tool) {
+    // 預設：台灣現在的下一個整點
+    var nx = new Date(Math.ceil((Date.now() + 1) / 3600000) * 3600000);
+    sessions = [nx];
+  } else {
+    sessions = tParam.split(',').map(function(x){ return at(x.trim()); });
+  }
+  if (sessions.some(isNaN)) { document.getElementById('time').textContent = '時間格式不對'; return; }
+  // 大字顯示「下一場」；全部結束就顯示第一場
+  var cur = 0;
+  for (var si=0; si<sessions.length; si++) if (endOf(sessions[si]) > new Date()) { cur = si; break; }
+  start = sessions[cur]; end = endOf(start);
+  var multi = sessions.length > 1;
 
   var CITIES = [
     ['台北','台灣','Asia/Taipei'], ['吉隆坡','馬來西亞','Asia/Kuala_Lumpur'], ['新加坡','新加坡','Asia/Singapore'],
@@ -184,6 +219,7 @@
       label + (tzLong(start,tz) ? tzLong(start,tz)+'（'+cityOf(tz)+'，'+offset(start,tz)+'）' : cityOf(tz)+'（'+offset(start,tz)+'）');
     document.getElementById('date').textContent = dateStr(start,tz);
     document.getElementById('time').textContent = timeStr(start,tz);
+    document.getElementById('range').hidden = tool;
     document.getElementById('range').textContent = '到 ' + (ymd(end,tz)!==ymd(start,tz) ? dateStr(end,tz)+' ' : '') + timeStr(end,tz) + ' 結束';
     var diff = ymd(start,tz) - ymd(start,'Asia/Taipei');
     var flag = document.getElementById('dayflag');
@@ -195,14 +231,29 @@
       flag.hidden = false;
       flag.textContent = '也就是 ' + dateStr(prev,tz) + ' 深夜，別看錯日期';
     }
+    document.getElementById('tw').textContent = '台灣時間：' + (multi ? '第 ' + (cur+1) + ' 堂　' : '') + dateStr(start,'Asia/Taipei') + timeStr(start,'Asia/Taipei')
+      + (tool ? '' : '–' + timeStr(end,'Asia/Taipei').replace(/^\S+ /,''));
     var btns = document.querySelectorAll('.city');
-    for (var i=0;i<btns.length;i++) btns[i].setAttribute('aria-pressed', btns[i].dataset.tz===tz ? 'true':'false');
+    for (var i=0;i<btns.length;i++) {
+      var c = btns[i].dataset.tz, v = btns[i].querySelector('.v');
+      btns[i].setAttribute('aria-pressed', c===tz ? 'true':'false');
+      v.firstChild.textContent = timeStr(start,c);
+      v.lastChild.textContent = dateStr(start,c);
+    }
+    if (multi) {
+      var ol = document.getElementById('sessions'); ol.hidden = false; ol.textContent = '';
+      sessions.forEach(function(s0, k){
+        var li = document.createElement('li'), box = document.createElement('span'), sm = document.createElement('small'), a = document.createElement('a');
+        sm.textContent = '第 ' + (k+1) + ' 堂';
+        box.appendChild(sm); box.appendChild(document.createTextNode(dateStr(s0,tz) + timeStr(s0,tz)));
+        a.href = gcalUrl(s0, k); a.target = '_blank'; a.rel = 'noopener'; a.textContent = '加到行事曆'; a.setAttribute('aria-label', '第 ' + (k+1) + ' 堂加到 Google 行事曆');
+        li.appendChild(box); li.appendChild(a); ol.appendChild(li);
+      });
+    }
   }
 
-  document.title = title + '｜你那裡是幾點？';
+  document.title = tool ? '台灣時間換算｜The Hope Online Campus' : title + '｜你那裡是幾點？';
   document.getElementById('title').textContent = title;
-  document.getElementById('tw').textContent = '台灣時間：' + dateStr(start,'Asia/Taipei') + timeStr(start,'Asia/Taipei') + '–' + timeStr(end,'Asia/Taipei').replace(/^\S+ /,'');
-
   // 讓看的人自己的時區排第一個
   var list = CITIES.slice();
   if (!list.some(function(c){return c[2]===viewer;})) list.unshift([cityOf(viewer),'你目前所在地',viewer]);
@@ -211,22 +262,49 @@
   list.forEach(function(c){
     var b = document.createElement('button');
     b.type='button'; b.className='city'; b.dataset.tz=c[2];
-    var extra = ymd(start,c[2])!==ymd(start,'Asia/Taipei') ? dateStr(start,c[2]) : dateStr(start,c[2]);
     b.innerHTML = '<span class="n"></span><span class="v"></span>';
     b.querySelector('.n').innerHTML = c[0] + '<small>' + (c[2]===viewer ? '你目前所在地' : c[1]) + '</small>';
-    b.querySelector('.v').innerHTML = timeStr(start,c[2]) + '<small>' + extra + '</small>';
+    b.querySelector('.v').innerHTML = '<span></span><small></small>';
     b.addEventListener('click', function(){ selected = c[2]; render(); window.scrollTo({top:0,behavior:'smooth'}); });
     grid.appendChild(b);
   });
 
   // 行事曆
   function z(d){ return d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,''); }
-  document.getElementById('gcal').href = 'https://www.google.com/calendar/render?action=TEMPLATE&text=' +
-    encodeURIComponent('The Hope ' + title) + '&dates=' + z(start) + '/' + z(end);
-  var ics = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Hope Online Campus//time//ZH','BEGIN:VEVENT',
-    'UID:'+z(start)+'-'+encodeURIComponent(title)+'@thehope.co','DTSTAMP:'+z(new Date()),
-    'DTSTART:'+z(start),'DTEND:'+z(end),'SUMMARY:The Hope '+icsEsc(title),'END:VEVENT','END:VCALENDAR'].join('\r\n');
-  document.getElementById('ics').href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+  function gcalUrl(d, k){
+    return 'https://www.google.com/calendar/render?action=TEMPLATE&text=' +
+      encodeURIComponent('The Hope ' + title + (multi ? ' 第' + (k+1) + '堂' : '')) + '&dates=' + z(d) + '/' + z(endOf(d));
+  }
+  if (tool) {
+    document.getElementById('gcal').hidden = document.getElementById('ics').hidden = true;
+    var pd = document.getElementById('pickDate'), pt = document.getElementById('pickTime'), cp = document.getElementById('copy');
+    document.getElementById('pick').hidden = false; cp.hidden = false;
+    var twParts = new Date(start.getTime() + 8*3600000).toISOString();
+    pd.value = twParts.slice(0,10); pt.value = twParts.slice(11,16);
+    var changed = function(){
+      var d = at(pd.value + 'T' + pt.value);
+      if (!pd.value || !pt.value || isNaN(d)) return;
+      start = d; end = endOf(d); cp.textContent = '複製這個時間的連結'; render();
+    };
+    pd.addEventListener('input', changed); pt.addEventListener('input', changed);
+    cp.addEventListener('click', function(){
+      var u = location.origin + location.pathname + '?t=' + pd.value + 'T' + pt.value;
+      var ok = function(){ cp.textContent = '已複製，可以貼給別人了'; };
+      var no = function(){ window.prompt('複製這個連結', u); };
+      if (navigator.clipboard) navigator.clipboard.writeText(u).then(ok, no); else no();
+    });
+  } else {
+    var gc = document.getElementById('gcal');
+    if (multi) { gc.hidden = true; document.getElementById('icsText').textContent = '全部加到 Apple／Outlook 行事曆'; }
+    else gc.href = gcalUrl(start, 0);
+    var ics = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//The Hope Online Campus//time//ZH'];
+    sessions.forEach(function(d, k){
+      ics.push('BEGIN:VEVENT','UID:'+z(d)+'-'+encodeURIComponent(title)+'@thehope.co','DTSTAMP:'+z(new Date()),
+        'DTSTART:'+z(d),'DTEND:'+z(endOf(d)),'SUMMARY:The Hope '+icsEsc(title)+(multi?' 第'+(k+1)+'堂':''),'END:VEVENT');
+    });
+    ics.push('END:VCALENDAR');
+    document.getElementById('ics').href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics.join('\r\n'));
+  }
 
   render();
 })();
